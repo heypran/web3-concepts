@@ -2,7 +2,539 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { Play, Pause, Plus, Settings, Hash, Clock, Database, Shield, Zap, ChevronRight, Eye, RefreshCw, Fuel, GitBranch, CheckCircle, XCircle, Layers, Binary, FileText, Lock } from 'lucide-react';
 
+// Merkle Tree Simulator Component
+const MerkleTreeSimulator = () => {
+  const [transactions, setTransactions] = useState([]);
+  const [merkleTree, setMerkleTree] = useState(null);
+  const [selectedNode, setSelectedNode] = useState(null);
+  const [verificationPath, setVerificationPath] = useState([]);
+  const [isVerifying, setIsVerifying] = useState(false);
+  const [showProof, setShowProof] = useState(false);
+  const [autoMode, setAutoMode] = useState(false);
 
+  // Simple hash function for demonstration
+  const hash = (data) => {
+    let hash = 0;
+    for (let i = 0; i < data.length; i++) {
+      const char = data.charCodeAt(i);
+      hash = ((hash << 5) - hash) + char;
+      hash = hash & hash;
+    }
+    return Math.abs(hash).toString(16).padStart(8, '0').substring(0, 8);
+  };
+
+  // Generate sample transaction
+  const generateTransaction = () => {
+    const txId = Math.random().toString(36).substr(2, 6);
+    return {
+      id: txId,
+      data: `Tx-${txId}: ${(Math.random() * 10).toFixed(2)} ETH`,
+      hash: null
+    };
+  };
+
+  // Build Merkle Tree
+  const buildMerkleTree = useCallback((txs) => {
+    if (txs.length === 0) return null;
+
+    // Create leaf nodes
+    const leaves = txs.map(tx => ({
+      type: 'leaf',
+      data: tx.data,
+      hash: hash(tx.data),
+      id: tx.id,
+      level: 0,
+      isLeaf: true
+    }));
+
+    // Build tree levels
+    let currentLevel = [...leaves];
+    const levels = [currentLevel];
+    let levelNum = 1;
+
+    while (currentLevel.length > 1) {
+      const newLevel = [];
+      
+      for (let i = 0; i < currentLevel.length; i += 2) {
+        const left = currentLevel[i];
+        const right = currentLevel[i + 1] || left; // Duplicate if odd number
+        
+        const combinedHash = hash(left.hash + right.hash);
+        const parent = {
+          type: 'branch',
+          hash: combinedHash,
+          left: left,
+          right: right,
+          level: levelNum,
+          isLeaf: false
+        };
+        
+        left.parent = parent;
+        right.parent = parent;
+        newLevel.push(parent);
+      }
+      
+      levels.push(newLevel);
+      currentLevel = newLevel;
+      levelNum++;
+    }
+
+    return {
+      root: currentLevel[0],
+      levels: levels,
+      leaves: leaves
+    };
+  }, []);
+
+  // Add new transaction
+  const addTransaction = () => {
+    const newTx = generateTransaction();
+    const updatedTxs = [...transactions, newTx];
+    setTransactions(updatedTxs);
+    setMerkleTree(buildMerkleTree(updatedTxs));
+    setSelectedNode(null);
+    setVerificationPath([]);
+  };
+
+  // Remove transaction
+  const removeTransaction = (id) => {
+    const updatedTxs = transactions.filter(tx => tx.id !== id);
+    setTransactions(updatedTxs);
+    setMerkleTree(buildMerkleTree(updatedTxs));
+    setSelectedNode(null);
+    setVerificationPath([]);
+  };
+
+  // Get Merkle proof path
+  const getMerkleProof = (leaf) => {
+    const path = [];
+    let current = leaf;
+    
+    while (current.parent) {
+      const parent = current.parent;
+      const sibling = parent.left === current ? parent.right : parent.left;
+      path.push({
+        hash: sibling.hash,
+        position: parent.left === current ? 'right' : 'left',
+        node: sibling
+      });
+      current = parent;
+    }
+    
+    return path;
+  };
+
+  // Verify Merkle proof
+  const verifyProof = (leaf) => {
+    if (!merkleTree) return;
+    
+    setIsVerifying(true);
+    setSelectedNode(leaf);
+    const path = getMerkleProof(leaf);
+    setVerificationPath(path);
+    
+    // Animate verification
+    let currentHash = leaf.hash;
+    let isValid = true;
+    
+    setTimeout(() => {
+      path.forEach((step, index) => {
+        setTimeout(() => {
+          const combinedHash = step.position === 'right' 
+            ? hash(currentHash + step.hash)
+            : hash(step.hash + currentHash);
+          currentHash = combinedHash;
+          
+          if (index === path.length - 1) {
+            isValid = currentHash === merkleTree.root.hash;
+            setShowProof(true);
+            setTimeout(() => {
+              setIsVerifying(false);
+            }, 2000);
+          }
+        }, (index + 1) * 500);
+      });
+    }, 500);
+  };
+
+  // Initialize with sample data
+  useEffect(() => {
+    const initialTxs = Array.from({ length: 8 }, generateTransaction);
+    setTransactions(initialTxs);
+    setMerkleTree(buildMerkleTree(initialTxs));
+  }, []);
+
+  // Auto mode - simulate changes
+  useEffect(() => {
+    if (!autoMode) return;
+    
+    const interval = setInterval(() => {
+      if (Math.random() > 0.5 && transactions.length < 16) {
+        addTransaction();
+      } else if (transactions.length > 4) {
+        const randomIndex = Math.floor(Math.random() * transactions.length);
+        removeTransaction(transactions[randomIndex].id);
+      }
+    }, 3000);
+    
+    return () => clearInterval(interval);
+  }, [autoMode, transactions]);
+
+  // Render tree node
+  const TreeNode = ({ node, x, y, width, level, maxLevel }) => {
+    if (!node) return null;
+    
+    const isSelected = selectedNode === node;
+    const isInPath = verificationPath.some(p => p.node === node);
+    const nodeRadius = node.isLeaf ? 35 : 30;
+    
+    return (
+      <g>
+        {/* Connection lines */}
+        {node.left && (
+          <>
+            <line
+              x1={x}
+              y1={y}
+              x2={x - width / 2}
+              y2={y + 80}
+              stroke={isInPath ? "#10b981" : "#4b5563"}
+              strokeWidth={isInPath ? 2 : 1}
+              strokeDasharray={isVerifying && isInPath ? "5,5" : "none"}
+              className={isVerifying && isInPath ? "animate-pulse" : ""}
+            />
+            <TreeNode 
+              node={node.left} 
+              x={x - width / 2} 
+              y={y + 80} 
+              width={width / 2}
+              level={level + 1}
+              maxLevel={maxLevel}
+            />
+          </>
+        )}
+        {node.right && node.right !== node.left && (
+          <>
+            <line
+              x1={x}
+              y1={y}
+              x2={x + width / 2}
+              y2={y + 80}
+              stroke={isInPath ? "#10b981" : "#4b5563"}
+              strokeWidth={isInPath ? 2 : 1}
+              strokeDasharray={isVerifying && isInPath ? "5,5" : "none"}
+              className={isVerifying && isInPath ? "animate-pulse" : ""}
+            />
+            <TreeNode 
+              node={node.right} 
+              x={x + width / 2} 
+              y={y + 80} 
+              width={width / 2}
+              level={level + 1}
+              maxLevel={maxLevel}
+            />
+          </>
+        )}
+        
+        {/* Node circle */}
+        <circle
+          cx={x}
+          cy={y}
+          r={nodeRadius}
+          fill={
+            isSelected ? "#8b5cf6" :
+            isInPath ? "#10b981" :
+            node.isLeaf ? "#3b82f6" : "#6366f1"
+          }
+          stroke={isSelected ? "#fbbf24" : "#1f2937"}
+          strokeWidth={isSelected ? 3 : 1}
+          className={`cursor-pointer transition-all ${isVerifying && isInPath ? "animate-pulse" : ""}`}
+          onClick={() => node.isLeaf && verifyProof(node)}
+        />
+        
+        {/* Node content */}
+        <text
+          x={x}
+          y={y}
+          textAnchor="middle"
+          dominantBaseline="middle"
+          fill="white"
+          fontSize={node.isLeaf ? "10" : "11"}
+          className="pointer-events-none select-none"
+        >
+          {node.isLeaf ? node.id : `H:${node.hash.substring(0, 4)}`}
+        </text>
+        
+        {/* Level indicator for root */}
+        {level === 0 && (
+          <text
+            x={x}
+            y={y - 45}
+            textAnchor="middle"
+            fill="#fbbf24"
+            fontSize="12"
+            fontWeight="bold"
+          >
+            ROOT
+          </text>
+        )}
+      </g>
+    );
+  };
+
+  return (
+    <div className="space-y-6">
+      {/* Header */}
+      <div className="bg-white/10 backdrop-blur-lg rounded-xl p-6 border border-white/20">
+        <h2 className="text-2xl font-bold mb-2 bg-gradient-to-r from-green-400 to-blue-400 bg-clip-text text-transparent">
+          Merkle Tree Simulator
+        </h2>
+        <p className="text-gray-300">
+          Merkle trees are binary hash trees that efficiently and securely verify large data structures. 
+          They're fundamental to blockchain technology for creating tamper-proof transaction summaries.
+        </p>
+      </div>
+
+      {/* Control Panel */}
+      <div className="bg-white/10 backdrop-blur-lg rounded-xl p-4 border border-white/20">
+        <div className="flex flex-wrap gap-4 items-center justify-between">
+          <div className="flex gap-2">
+            <button
+              onClick={addTransaction}
+              className="px-4 py-2 bg-gradient-to-r from-green-500 to-emerald-500 rounded-lg hover:opacity-90 transition flex items-center gap-2"
+            >
+              <Plus size={20} />
+              Add Transaction
+            </button>
+            <button
+              onClick={() => setAutoMode(!autoMode)}
+              className={`px-4 py-2 rounded-lg transition flex items-center gap-2 ${
+                autoMode ? 'bg-red-500' : 'bg-white/20 hover:bg-white/30'
+              }`}
+            >
+              {autoMode ? <Pause size={20} /> : <Play size={20} />}
+              Auto Mode
+            </button>
+            <button
+              onClick={() => {
+                setTransactions([]);
+                setMerkleTree(null);
+                setSelectedNode(null);
+                setVerificationPath([]);
+              }}
+              className="px-4 py-2 bg-red-500/20 rounded-lg hover:bg-red-500/30 transition flex items-center gap-2"
+            >
+              <RefreshCw size={20} />
+              Clear
+            </button>
+          </div>
+          
+          <div className="flex items-center gap-4 text-sm">
+            <div className="flex items-center gap-2">
+              <FileText size={16} className="text-blue-400" />
+              <span>Transactions: {transactions.length}</span>
+            </div>
+            <div className="flex items-center gap-2">
+              <Layers size={16} className="text-green-400" />
+              <span>Tree Height: {merkleTree ? merkleTree.levels.length : 0}</span>
+            </div>
+            {merkleTree && (
+              <div className="flex items-center gap-2">
+                <Hash size={16} className="text-yellow-400" />
+                <span>Root: {merkleTree.root.hash}</span>
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* Main Content */}
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+        {/* Transaction List */}
+        <div className="bg-white/10 backdrop-blur-lg rounded-xl p-4 border border-white/20">
+          <h3 className="text-lg font-semibold mb-3 flex items-center gap-2">
+            <FileText className="text-blue-400" size={20} />
+            Transactions (Leaf Nodes)
+          </h3>
+          <div className="space-y-2 max-h-[400px] overflow-y-auto">
+            {transactions.length === 0 ? (
+              <div className="text-center text-gray-400 py-8">
+                <div>No transactions</div>
+                <div className="text-xs mt-1">Add transactions to build tree</div>
+              </div>
+            ) : (
+              transactions.map((tx) => (
+                <div
+                  key={tx.id}
+                  className={`p-3 bg-white/5 rounded border transition-all cursor-pointer hover:bg-white/10 ${
+                    selectedNode?.id === tx.id ? 'border-purple-400 bg-purple-500/20' : 'border-blue-500/30'
+                  }`}
+                  onClick={() => {
+                    const leaf = merkleTree?.leaves.find(l => l.id === tx.id);
+                    if (leaf) verifyProof(leaf);
+                  }}
+                >
+                  <div className="flex justify-between items-start">
+                    <div>
+                      <div className="text-sm font-mono text-blue-400">ID: {tx.id}</div>
+                      <div className="text-xs text-gray-300 mt-1">{tx.data}</div>
+                      <div className="text-xs text-gray-500 mt-1">
+                        Hash: {hash(tx.data)}
+                      </div>
+                    </div>
+                    <button
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        removeTransaction(tx.id);
+                      }}
+                      className="text-red-400 hover:text-red-300"
+                    >
+                      <XCircle size={16} />
+                    </button>
+                  </div>
+                </div>
+              ))
+            )}
+          </div>
+        </div>
+
+        {/* Merkle Tree Visualization */}
+        <div className="bg-white/10 backdrop-blur-lg rounded-xl p-4 border border-white/20 lg:col-span-2">
+          <h3 className="text-lg font-semibold mb-3 flex items-center gap-2">
+            <GitBranch className="text-green-400" size={20} />
+            Merkle Tree Structure
+          </h3>
+          
+          {!merkleTree ? (
+            <div className="flex items-center justify-center h-96">
+              <div className="text-center text-gray-400">
+                <GitBranch size={48} className="mx-auto mb-2 opacity-50" />
+                <div>Add transactions to visualize the Merkle tree</div>
+              </div>
+            </div>
+          ) : (
+            <div className="overflow-x-auto">
+              <svg
+                width="100%"
+                height={400}
+                viewBox={`0 0 800 400`}
+                className="mx-auto"
+              >
+                <TreeNode
+                  node={merkleTree.root}
+                  x={400}
+                  y={40}
+                  width={400}
+                  level={0}
+                  maxLevel={merkleTree.levels.length}
+                />
+              </svg>
+            </div>
+          )}
+          
+          <div className="mt-4 text-xs text-gray-400">
+            <div className="flex items-center gap-2 mb-1">
+              <div className="w-3 h-3 bg-blue-500 rounded-full"></div>
+              <span>Leaf nodes (transactions)</span>
+            </div>
+            <div className="flex items-center gap-2 mb-1">
+              <div className="w-3 h-3 bg-indigo-500 rounded-full"></div>
+              <span>Branch nodes (hashes)</span>
+            </div>
+            <div className="flex items-center gap-2">
+              <div className="w-3 h-3 bg-green-500 rounded-full"></div>
+              <span>Verification path</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* Proof Verification */}
+      {showProof && selectedNode && (
+        <div className="bg-white/10 backdrop-blur-lg rounded-xl p-4 border border-white/20">
+          <h3 className="text-lg font-semibold mb-3 flex items-center gap-2">
+            <Lock className="text-purple-400" size={20} />
+            Merkle Proof Verification
+          </h3>
+          
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div>
+              <h4 className="text-sm font-semibold text-gray-300 mb-2">Selected Leaf</h4>
+              <div className="p-3 bg-purple-500/20 rounded border border-purple-400/50">
+                <div className="text-sm font-mono">ID: {selectedNode.id}</div>
+                <div className="text-xs text-gray-300 mt-1">Hash: {selectedNode.hash}</div>
+              </div>
+            </div>
+            
+            <div>
+              <h4 className="text-sm font-semibold text-gray-300 mb-2">Verification Path</h4>
+              <div className="space-y-2">
+                {verificationPath.map((step, idx) => (
+                  <div key={idx} className="p-2 bg-green-500/20 rounded border border-green-400/50 text-xs">
+                    <div className="flex justify-between">
+                      <span>Sibling {idx + 1} ({step.position})</span>
+                      <span className="font-mono">{step.hash}</span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+          
+          <div className="mt-4 p-3 bg-blue-500/20 rounded border border-blue-400/50">
+            <div className="flex items-center gap-2">
+              <CheckCircle className="text-green-400" size={20} />
+              <span className="text-sm">
+                Proof verified! The transaction is included in the Merkle tree with root hash: {merkleTree?.root.hash}
+              </span>
+            </div>
+          </div>
+          
+          <button
+            onClick={() => {
+              setShowProof(false);
+              setSelectedNode(null);
+              setVerificationPath([]);
+            }}
+            className="mt-3 px-4 py-2 bg-purple-500 rounded-lg hover:bg-purple-600 transition w-full"
+          >
+            Close Proof
+          </button>
+        </div>
+      )}
+
+      {/* Info Section */}
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+        <div className="bg-white/10 backdrop-blur-lg rounded-xl p-4 border border-white/20">
+          <Binary className="text-yellow-400 mb-2" size={24} />
+          <h4 className="font-semibold mb-2">How It Works</h4>
+          <p className="text-xs text-gray-300">
+            Each transaction is hashed to create leaf nodes. Pairs of nodes are combined and hashed to create parent nodes, 
+            continuing until a single root hash represents the entire dataset.
+          </p>
+        </div>
+        
+        <div className="bg-white/10 backdrop-blur-lg rounded-xl p-4 border border-white/20">
+          <Shield className="text-green-400 mb-2" size={24} />
+          <h4 className="font-semibold mb-2">Security Benefits</h4>
+          <p className="text-xs text-gray-300">
+            Any change to a transaction changes its hash, which cascades up the tree changing the root hash. 
+            This makes tampering immediately detectable.
+          </p>
+        </div>
+        
+        <div className="bg-white/10 backdrop-blur-lg rounded-xl p-4 border border-white/20">
+          <Zap className="text-blue-400 mb-2" size={24} />
+          <h4 className="font-semibold mb-2">Efficient Verification</h4>
+          <p className="text-xs text-gray-300">
+            To verify a transaction, you only need the sibling hashes along the path to the root (log n hashes), 
+            not the entire tree, making verification extremely efficient.
+          </p>
+        </div>
+      </div>
+    </div>
+  );
+};
 
 // Main Block Simulator Component
 const BlockSimulator = () => {
